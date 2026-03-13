@@ -11,6 +11,7 @@ import {importFromStackprof} from './stackprof'
 import {importFromInstrumentsDeepCopy, importFromInstrumentsTrace} from './instruments'
 import {importFromBGFlameGraph} from './bg-flamegraph'
 import {importFromFirefox} from './firefox'
+import {importFromProcessedFirefox, isProcessedFirefoxProfile} from './firefox-processed'
 import {importSpeedscopeProfiles} from '../lib/file-format'
 import {importFromV8ProfLog} from './v8proflog'
 import {importFromLinuxPerf} from './linux-tools-perf'
@@ -145,6 +146,9 @@ async function _importProfileGroup(dataSource: ProfileDataSource): Promise<Profi
     if (parsed['$schema'] === 'https://www.speedscope.app/file-format-schema.json') {
       console.log('Importing as speedscope json file')
       return importSpeedscopeProfiles(parsed)
+    } else if (isProcessedFirefoxProfile(parsed)) {
+      console.log('Importing as Firefox processed profile')
+      return importFromProcessedFirefox(parsed)
     } else if (parsed['systemHost'] && parsed['systemHost']['name'] == 'Firefox') {
       console.log('Importing as Firefox profile')
       return toGroup(importFromFirefox(parsed))

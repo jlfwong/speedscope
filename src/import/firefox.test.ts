@@ -11,3 +11,7 @@ test('importFromFirefox recursion', async () => {
 test('importFromFirefox ignore self-hosted', async () => {
   await checkProfileSnapshot('./sample/profiles/Firefox/63/simple-firefox.json')
 })
+
+test('importFromProcessedFirefox', async () => {
+  await checkProfileSnapshot('./sample/profiles/Firefox/processed-60/2d-canvas-case-study.json')
+})
