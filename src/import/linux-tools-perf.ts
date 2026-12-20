@@ -75,6 +75,12 @@ function parseEvent(rawEvent: string[]): PerfEvent | null {
   const evName = /(\S+):\s*$/.exec(firstLine)
   if (evName) {
     event.eventType = evName[1]
+    // Keep sampling the same named event across hybrid cores. Raw event
+    // codes can mean different things on each kind of core.
+    const atom = /^cpu_atom\/([a-zA-Z][\w.-]*)\//.exec(event.eventType)
+    if (atom && !/^r[\da-f]+$/i.test(atom[1])) {
+      event.eventType = event.eventType.replace(/^cpu_atom\//, 'cpu_core/')
+    }
   }
 
   for (let line of lines) {
