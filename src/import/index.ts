@@ -9,7 +9,7 @@ import {
 } from './chrome'
 import {importFromStackprof} from './stackprof'
 import {importFromInstrumentsDeepCopy, importFromInstrumentsTrace} from './instruments'
-import {importFromBGFlameGraph} from './bg-flamegraph'
+import {importFromBGFlameGraph, parseBGFoldedStacks} from './bg-flamegraph'
 import {importFromFirefox} from './firefox'
 import {importSpeedscopeProfiles} from '../lib/file-format'
 import {importFromV8ProfLog} from './v8proflog'
@@ -215,16 +215,22 @@ async function _importProfileGroup(dataSource: ProfileDataSource): Promise<Profi
       return fromLinuxPerf
     }
 
-    const fromBGFlameGraph = importFromBGFlameGraph(contents)
-    if (fromBGFlameGraph) {
-      console.log('Importing as collapsed stack format')
-      return toGroup(fromBGFlameGraph)
+    const folded = parseBGFoldedStacks(contents)
+    // A PMCStat path can end in a number. Keep the original integer-only
+    // detection ahead of PMCStat, but try PMCStat before the new weight forms.
+    if (!folded?.hasLegacySample) {
+      const fromPMCStatCallGraph = importFromPMCStatCallGraph(contents)
+      if (fromPMCStatCallGraph) {
+        console.log('Importing as pmcstat callgraph format')
+        return toGroup(fromPMCStatCallGraph)
+      }
+      // The application tries symbol remapping when profile detection fails.
+      if (folded?.isSymbolMap) return null
     }
 
-    const fromPMCStatCallGraph = importFromPMCStatCallGraph(contents)
-    if (fromPMCStatCallGraph) {
-      console.log('Importing as pmcstat callgraph format')
-      return toGroup(fromPMCStatCallGraph)
+    if (folded) {
+      console.log('Importing as collapsed stack format')
+      return toGroup(folded.build())
     }
   }
 
