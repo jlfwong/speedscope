@@ -1,39 +1,59 @@
 // https://github.com/brendangregg/FlameGraph#2-fold-stacks
 
-import {Profile, FrameInfo, StackListProfileBuilder} from '../lib/profile'
+import {isEmscriptenSymbolMapLine} from '../lib/emscripten'
+import {Profile, StackListProfileBuilder} from '../lib/profile'
 import {TextFileContent} from './utils'
 
 interface BGSample {
-  stack: FrameInfo[]
+  stack: string
   duration: number
 }
 
-function parseBGFoldedStacks(contents: TextFileContent): BGSample[] {
+export function parseBGFoldedStacks(contents: TextFileContent) {
   const samples: BGSample[] = []
+  let duration = 0
+  let hasLegacySample = false
+  let isSymbolMap = true
+  let sawBlank = false
   for (const line of contents.splitLines()) {
-    const match = /^(.*) (\d+)$/gm.exec(line)
-    if (!match) continue
-    const stack = match[1]
-    const n = match[2]
+    // A symbol map allows just one trailing blank line. Stop checking at the first mismatch.
+    if (isSymbolMap) {
+      isSymbolMap = !sawBlank && (line === '' || isEmscriptenSymbolMapLine(line))
+      sawBlank = line === ''
+    }
 
-    samples.push({
-      stack: stack.split(';').map(name => ({key: name, name: name})),
-      duration: parseInt(n, 10),
-    })
+    // Allow non-negative JSON numbers and keep accepting zero-padded integer counts.
+    const match = /^(.*) (\d+|(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)[ \t]*$/m.exec(line)
+    if (!match) continue
+    if (!hasLegacySample && / \d+$/m.test(line)) hasLegacySample = true
+    const weight = Number(match[2])
+    if (!Number.isFinite(duration + weight)) continue
+    duration += weight
+
+    samples.push({stack: match[1], duration: weight})
   }
 
-  return samples
+  if (samples.length === 0) {
+    return null
+  }
+  return {
+    hasLegacySample,
+    isSymbolMap,
+    build() {
+      const profile = new StackListProfileBuilder(duration)
+      for (const sample of samples) {
+        const stack = sample.stack.split(';').map(name => ({key: name, name}))
+        profile.appendSampleWithWeight(stack, sample.duration)
+      }
+      const result = profile.build()
+      // Merging samples and grouping root frames can overflow a finite line-by-line sum.
+      if (!Number.isFinite(result.getTotalWeight())) return null
+      if (!Number.isFinite(result.getTotalNonIdleWeight())) return null
+      return result
+    },
+  }
 }
 
 export function importFromBGFlameGraph(contents: TextFileContent): Profile | null {
-  const parsed = parseBGFoldedStacks(contents)
-  const duration = parsed.reduce((prev: number, cur: BGSample) => prev + cur.duration, 0)
-  const profile = new StackListProfileBuilder(duration)
-  if (parsed.length === 0) {
-    return null
-  }
-  for (let sample of parsed) {
-    profile.appendSampleWithWeight(sample.stack, sample.duration)
-  }
-  return profile.build()
+  return parseBGFoldedStacks(contents)?.build() ?? null
 }
