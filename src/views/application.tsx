@@ -5,6 +5,7 @@ import {h} from 'preact'
 import {StyleSheet, css} from 'aphrodite'
 
 import {ProfileGroup, SymbolRemapper} from '../lib/profile'
+import type {ImportHintHandler} from '../import'
 import {FontFamily, FontSize, Duration} from './style'
 import {importEmscriptenSymbolMap as importEmscriptenSymbolRemapper} from '../lib/emscripten'
 import {saveToFile} from '../lib/file-format'
@@ -30,34 +31,6 @@ const importModule = import('../import')
 importModule.then(() => {})
 import('../lib/demangle').then(() => {})
 import('source-map').then(() => {})
-
-async function importProfilesFromText(
-  fileName: string,
-  contents: string,
-): Promise<ProfileGroup | null> {
-  return (await importModule).importProfileGroupFromText(fileName, contents)
-}
-
-async function importProfilesFromBase64(
-  fileName: string,
-  contents: string,
-): Promise<ProfileGroup | null> {
-  return (await importModule).importProfileGroupFromBase64(fileName, contents)
-}
-
-async function importProfilesFromArrayBuffer(
-  fileName: string,
-  contents: ArrayBuffer,
-): Promise<ProfileGroup | null> {
-  return (await importModule).importProfilesFromArrayBuffer(fileName, contents)
-}
-
-async function importProfilesFromFile(file: File): Promise<ProfileGroup | null> {
-  return (await importModule).importProfilesFromFile(file)
-}
-async function importFromFileSystemDirectoryEntry(entry: FileSystemDirectoryEntry) {
-  return (await importModule).importFromFileSystemDirectoryEntry(entry)
-}
 
 declare function require(x: string): any
 const exampleProfileURL = require('../../sample/profiles/stackcollapse/perf-vertx-stacks-01-collapsed-all.txt')
@@ -170,7 +143,7 @@ export type ApplicationProps = {
 }
 
 export class Application extends StatelessComponent<ApplicationProps> {
-  private async loadProfile(loader: () => Promise<ProfileGroup | null>) {
+  private async loadProfile(loader: (onHint: ImportHintHandler) => Promise<ProfileGroup | null>) {
     this.props.setError(false)
     this.props.setLoading(true)
     await new Promise(resolve => setTimeout(resolve, 0))
@@ -180,8 +153,11 @@ export class Application extends StatelessComponent<ApplicationProps> {
     console.time('import')
 
     let profileGroup: ProfileGroup | null = null
+    let importHint: string | null = null
     try {
-      profileGroup = await loader()
+      profileGroup = await loader(hint => {
+        importHint = hint
+      })
     } catch (e) {
       console.log('Failed to load format', e)
       this.props.setError(true)
@@ -190,7 +166,7 @@ export class Application extends StatelessComponent<ApplicationProps> {
 
     // TODO(jlfwong): Make these into nicer overlays
     if (profileGroup == null) {
-      alert('Unrecognized format! See documentation about supported formats.')
+      alert(importHint ?? 'Unrecognized format! See documentation about supported formats.')
       this.props.setLoading(false)
       return
     } else if (profileGroup.profiles.length === 0) {
@@ -231,8 +207,9 @@ export class Application extends StatelessComponent<ApplicationProps> {
   }
 
   loadFromFile(file: File) {
-    this.loadProfile(async () => {
-      const profiles = await importProfilesFromFile(file)
+    this.loadProfile(async onHint => {
+      const {importProfilesFromFile} = await importModule
+      const profiles = await importProfilesFromFile(file, onHint)
       if (profiles) {
         for (let profile of profiles.profiles) {
           if (!profile.getName()) {
@@ -298,10 +275,10 @@ export class Application extends StatelessComponent<ApplicationProps> {
   }
 
   loadExample = () => {
-    this.loadProfile(async () => {
+    this.loadProfile(async onHint => {
       const filename = 'perf-vertx-stacks-01-collapsed-all.txt'
       const data = await fetch(exampleProfileURL).then(resp => resp.text())
-      return await importProfilesFromText(filename, data)
+      return (await importModule).importProfileGroupFromText(filename, data, onHint)
     })
   }
 
@@ -324,7 +301,7 @@ export class Application extends StatelessComponent<ApplicationProps> {
         console.log('Importing as Instruments.app .trace file')
         const webkitDirectoryEntry: FileSystemDirectoryEntry = webkitEntry
         this.loadProfile(async () => {
-          return await importFromFileSystemDirectoryEntry(webkitDirectoryEntry)
+          return (await importModule).importFromFileSystemDirectoryEntry(webkitDirectoryEntry)
         })
         return
       }
@@ -409,8 +386,8 @@ export class Application extends StatelessComponent<ApplicationProps> {
     const clipboardData = (ev as ClipboardEvent).clipboardData
     if (!clipboardData) return
     const pasted = clipboardData.getData('text')
-    this.loadProfile(async () => {
-      return await importProfilesFromText('From Clipboard', pasted)
+    this.loadProfile(async onHint => {
+      return (await importModule).importProfileGroupFromText('From Clipboard', pasted, onHint)
     })
   }
 
@@ -436,13 +413,17 @@ export class Application extends StatelessComponent<ApplicationProps> {
         )
         return
       }
-      this.loadProfile(async () => {
+      this.loadProfile(async onHint => {
         const response: Response = await fetch(profileURL)
         let filename = new URL(profileURL, window.location.href).pathname
         if (filename.includes('/')) {
           filename = filename.slice(filename.lastIndexOf('/') + 1)
         }
-        return await importProfilesFromArrayBuffer(filename, await response.arrayBuffer())
+        return (await importModule).importProfilesFromArrayBuffer(
+          filename,
+          await response.arrayBuffer(),
+          onHint,
+        )
       })
     } else if (this.props.hashParams.localProfilePath) {
       // There isn't good cross-browser support for XHR of local files, even from
@@ -450,7 +431,9 @@ export class Application extends StatelessComponent<ApplicationProps> {
       // as a JavaScript file which will invoke a global function.
       ;(window as any)['speedscope'] = {
         loadFileFromBase64: (filename: string, base64source: string) => {
-          this.loadProfile(() => importProfilesFromBase64(filename, base64source))
+          this.loadProfile(async onHint =>
+            (await importModule).importProfileGroupFromBase64(filename, base64source, onHint),
+          )
         },
       }
 

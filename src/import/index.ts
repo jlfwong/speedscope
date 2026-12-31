@@ -13,10 +13,15 @@ import {importFromBGFlameGraph} from './bg-flamegraph'
 import {importFromFirefox} from './firefox'
 import {importSpeedscopeProfiles} from '../lib/file-format'
 import {importFromV8ProfLog} from './v8proflog'
-import {importFromLinuxPerf} from './linux-tools-perf'
+import {getLinuxPerfImportHint, importFromLinuxPerf} from './linux-tools-perf'
 import {importFromHaskell} from './haskell'
 import {isSafariTimeline, importFromSafari} from './safari'
-import {ProfileDataSource, TextProfileDataSource, MaybeCompressedDataReader} from './utils'
+import {
+  ProfileDataSource,
+  TextFileContent,
+  TextProfileDataSource,
+  MaybeCompressedDataReader,
+} from './utils'
 import {importAsPprofProfile} from './pprof'
 import {decodeBase64} from '../lib/utils'
 import {importFromChromeHeapProfile} from './v8heapalloc'
@@ -26,40 +31,62 @@ import {importFromPapyrus} from './papyrus'
 import {importFromPMCStatCallGraph} from './pmcstat-callgraph'
 import {importFromJfr, isJfrRecording} from './java-flight-recorder'
 
+// A failed import may still be a symbol map. Leave the decision to display a
+// hint to the caller, after it has tried any other uses for the input.
+export type ImportHintHandler = (hint: string) => void
+
+function unrecognizedFormat(contents: TextFileContent, onHint?: ImportHintHandler): null {
+  if (onHint) {
+    const hint = getLinuxPerfImportHint(contents)
+    if (hint) onHint(hint)
+  }
+  return null
+}
+
 export async function importProfileGroupFromText(
   fileName: string,
   contents: string,
+  onHint?: ImportHintHandler,
 ): Promise<ProfileGroup | null> {
-  return await importProfileGroup(new TextProfileDataSource(fileName, contents))
+  return await importProfileGroup(new TextProfileDataSource(fileName, contents), onHint)
 }
 
 export async function importProfileGroupFromBase64(
   fileName: string,
   b64contents: string,
+  onHint?: ImportHintHandler,
 ): Promise<ProfileGroup | null> {
   return await importProfileGroup(
     MaybeCompressedDataReader.fromArrayBuffer(
       fileName,
       decodeBase64(b64contents).buffer as ArrayBuffer,
     ),
+    onHint,
   )
 }
 
-export async function importProfilesFromFile(file: File): Promise<ProfileGroup | null> {
-  return importProfileGroup(MaybeCompressedDataReader.fromFile(file))
+export async function importProfilesFromFile(
+  file: File,
+  onHint?: ImportHintHandler,
+): Promise<ProfileGroup | null> {
+  return importProfileGroup(MaybeCompressedDataReader.fromFile(file), onHint)
 }
 
 export async function importProfilesFromArrayBuffer(
   fileName: string,
   buffer: ArrayBuffer,
+  onHint?: ImportHintHandler,
 ): Promise<ProfileGroup | null> {
-  return importProfileGroup(MaybeCompressedDataReader.fromArrayBuffer(fileName, buffer))
+  return importProfileGroup(MaybeCompressedDataReader.fromArrayBuffer(fileName, buffer), onHint)
 }
 
-async function importProfileGroup(dataSource: ProfileDataSource): Promise<ProfileGroup | null> {
+async function importProfileGroup(
+  dataSource: ProfileDataSource,
+  onHint?: ImportHintHandler,
+): Promise<ProfileGroup | null> {
   const fileName = await dataSource.name()
 
-  const profileGroup = await _importProfileGroup(dataSource)
+  const profileGroup = await _importProfileGroup(dataSource, onHint)
   if (profileGroup) {
     if (!profileGroup.name) {
       profileGroup.name = fileName
@@ -79,7 +106,10 @@ function toGroup(profile: Profile | null): ProfileGroup | null {
   return {name: profile.getName(), indexToView: 0, profiles: [profile]}
 }
 
-async function _importProfileGroup(dataSource: ProfileDataSource): Promise<ProfileGroup | null> {
+async function _importProfileGroup(
+  dataSource: ProfileDataSource,
+  onHint?: ImportHintHandler,
+): Promise<ProfileGroup | null> {
   const fileName = await dataSource.name()
 
   const buffer = await dataSource.readAsArrayBuffer()
@@ -112,7 +142,7 @@ async function _importProfileGroup(dataSource: ProfileDataSource): Promise<Profi
     return toGroup(importFromInstrumentsDeepCopy(contents))
   } else if (fileName.endsWith('.linux-perf.txt')) {
     console.log('Importing as output of linux perf script')
-    return importFromLinuxPerf(contents)
+    return importFromLinuxPerf(contents) ?? unrecognizedFormat(contents, onHint)
   } else if (fileName.endsWith('.collapsedstack.txt')) {
     console.log('Importing as collapsed stack format')
     return toGroup(importFromBGFlameGraph(contents))
@@ -228,8 +258,7 @@ async function _importProfileGroup(dataSource: ProfileDataSource): Promise<Profi
     }
   }
 
-  // Unrecognized format
-  return null
+  return unrecognizedFormat(contents, onHint)
 }
 
 export async function importFromFileSystemDirectoryEntry(entry: FileSystemDirectoryEntry) {
