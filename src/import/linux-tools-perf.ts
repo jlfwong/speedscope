@@ -23,6 +23,26 @@ interface PerfEvent {
   stack: PerfStackFrame[]
 }
 
+// Without a call graph, perf prints the instruction pointer, symbol and DSO on
+// the event line itself. Consecutive samples need not have blank lines between them.
+function isInlineSample(line: string): boolean {
+  const dso = line.lastIndexOf(' (')
+  if (dso === -1 || !/\)\s*$/.test(line)) return false
+  // TID or PID/TID, optional CPU, timestamp, optional period, event, IP and symbol.
+  return /\s\d+(?:\/\d+)?\s+(?:\[\d+\]\s+)?\d+\.\d+:\s+(?:\d+\s+)?\S+:\s+(?:0x)?[\da-f]+\s+\S/i.test(
+    line.slice(0, dso),
+  )
+}
+
+export function getLinuxPerfImportHint(contents: TextFileContent): string | null {
+  // Only inspect a bounded prefix of unrecognized files, skipping perf's optional header.
+  const lines = contents.firstChunk().slice(0, 16384).split('\n')
+  const sample = lines.find(line => !/^\s*(#|$)/.test(line))
+  if (!sample || !isInlineSample(sample)) return null
+
+  return 'No call graphs found in perf script output. Run perf script without --hide-call-graph. If needed, record again with perf record -g.'
+}
+
 function* parseEvents(contents: TextFileContent): Generator<PerfEvent | null> {
   let buffer: string[] = []
   for (let line of contents.splitLines()) {
@@ -73,6 +93,10 @@ function parseEvent(rawEvent: string[]): PerfEvent | null {
   }
 
   const evName = /(\S+):\s*$/.exec(firstLine)
+  if (!evName && timeMatch && isInlineSample(firstLine)) {
+    // Otherwise the next event can be mistaken for a frame in this one.
+    return null
+  }
   if (evName) {
     event.eventType = evName[1]
   }
