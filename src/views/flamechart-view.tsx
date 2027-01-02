@@ -22,31 +22,13 @@ export class FlamechartView extends StatelessComponent<FlamechartViewProps> {
     return getFlamechartStyle(this.props.theme)
   }
 
-  private configSpaceSize() {
-    return new Vec2(
-      this.props.flamechart.getTotalWeight(),
-      this.props.flamechart.getLayers().length,
+  private setConfigSpaceViewportRect = (configSpaceViewportRect: Rect): void => {
+    this.props.setConfigSpaceViewportRect(
+      this.props.flamechart.getClampedConfigSpaceViewportRect({
+        configSpaceViewportRect,
+        configSpaceBottomPadding: this.props.selectedNode ? Sizes.DETAIL_VIEW_HEIGHT_IN_FRAMES : 0,
+      }),
     )
-  }
-
-  private setConfigSpaceViewportRect = (viewportRect: Rect): void => {
-    const configSpaceDetailViewHeight = Sizes.DETAIL_VIEW_HEIGHT / Sizes.FRAME_HEIGHT
-
-    const configSpaceSize = this.configSpaceSize()
-
-    const width = this.props.flamechart.getClampedViewportWidth(viewportRect.size.x)
-    const size = viewportRect.size.withX(width)
-
-    const origin = Vec2.clamp(
-      viewportRect.origin,
-      new Vec2(0, -1),
-      Vec2.max(
-        Vec2.zero,
-        configSpaceSize.minus(size).plus(new Vec2(0, configSpaceDetailViewHeight + 1)),
-      ),
-    )
-
-    this.props.setConfigSpaceViewportRect(new Rect(origin, viewportRect.size.withX(width)))
   }
 
   private setLogicalSpaceViewportSize = (logicalSpaceViewportSize: Vec2): void => {
@@ -64,6 +46,18 @@ export class FlamechartView extends StatelessComponent<FlamechartViewProps> {
 
   onNodeClick = (node: CallTreeNode | null) => {
     this.props.setSelectedNode(node)
+  }
+
+  componentDidUpdate(prevProps: FlamechartViewProps) {
+    const {flamechart, selectedNode, configSpaceViewportRect} = this.props
+    if (!prevProps.selectedNode || selectedNode || prevProps.flamechart !== flamechart) return
+    if (configSpaceViewportRect.isEmpty()) return
+
+    // Closing the detail panel can leave the viewport below the last frame.
+    const clamped = flamechart.getClampedConfigSpaceViewportRect({configSpaceViewportRect})
+    if (!clamped.equals(configSpaceViewportRect)) {
+      this.props.setConfigSpaceViewportRect(clamped)
+    }
   }
 
   formatValue(weight: number) {

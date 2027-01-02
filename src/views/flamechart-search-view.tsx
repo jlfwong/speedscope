@@ -10,6 +10,7 @@ import {Rect, Vec2} from '../lib/math'
 import {h, createContext, ComponentChildren} from 'preact'
 import {Flamechart} from '../lib/flamechart'
 import {CallTreeNode} from '../lib/profile'
+import {Sizes} from './style'
 
 export const FlamechartSearchContext = createContext<FlamechartSearchData | null>(null)
 
@@ -106,7 +107,10 @@ export const FlamechartSearchView = memo(() => {
 
       setSelectedNode(match.node)
       setConfigSpaceViewportRect(
-        flamechart.getClampedConfigSpaceViewportRect({configSpaceViewportRect: viewportRect}),
+        flamechart.getClampedConfigSpaceViewportRect({
+          configSpaceViewportRect: viewportRect,
+          configSpaceBottomPadding: Sizes.DETAIL_VIEW_HEIGHT_IN_FRAMES,
+        }),
       )
     },
     [configSpaceViewportRect, setConfigSpaceViewportRect, setSelectedNode, flamechart],
