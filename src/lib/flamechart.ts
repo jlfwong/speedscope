@@ -96,19 +96,20 @@ export class Flamechart {
   getClampedConfigSpaceViewportRect({
     configSpaceViewportRect,
     renderInverted,
+    configSpaceBottomPadding = 0,
   }: {
     configSpaceViewportRect: Rect
     renderInverted?: boolean
+    configSpaceBottomPadding?: number
   }) {
-    const configSpaceSize = new Vec2(this.getTotalWeight(), this.getLayers().length)
+    // The time axis occupies one row above the frames, or below them when inverted.
+    const minOrigin = new Vec2(0, renderInverted ? 0 : -1)
+    const height = this.getLayers().length + 1 + configSpaceBottomPadding
+    const configSpaceSize = new Vec2(this.getTotalWeight(), height)
     const width = this.getClampedViewportWidth(configSpaceViewportRect.size.x)
     const size = configSpaceViewportRect.size.withX(width)
-    const origin = Vec2.clamp(
-      configSpaceViewportRect.origin,
-      new Vec2(0, renderInverted ? 0 : -1),
-      Vec2.max(Vec2.zero, configSpaceSize.minus(size).plus(new Vec2(0, 1))),
-    )
-    return new Rect(origin, configSpaceViewportRect.size.withX(width))
+    const maxOrigin = minOrigin.plus(Vec2.max(Vec2.zero, configSpaceSize.minus(size)))
+    return new Rect(Vec2.clamp(configSpaceViewportRect.origin, minOrigin, maxOrigin), size)
   }
 
   constructor(private source: FlamechartDataSource) {
